@@ -5,12 +5,13 @@ glave za reprodukciju na zajedničkom virtuelnom bubnju, sa magnetnim modelom,
 mehanikom, DRUM SHAKE-om, feedback matricom, tempo sync-om, MIDI-jem, presetima i RANDOM-om.
 Tehnička dokumentacija: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-> **Važno – status v1.0:** sve faze (1–7) su napisane, ali v1.0 **još nije
-> kompajlirana ni testirana**. Kod je pisan bez pokretanja kompajlera, na zahtjev.
-> v0.2 (Faza 1 + GUI + preseti) jeste buildovana i provjerena
-> ([izvještaj v0.2](docs/VERIFICATION_REPORT_v0.2.md)).
-> Prvi build v1.0 će vjerovatno prijaviti nekoliko grešaka u kompajliranju.
-> Pošalji mi tačan tekst grešaka i popraviću ih.
+> **Status v1.0:** kompajlirano i testirano na **Windowsu** (Visual Studio 2026, MSVC 19.52,
+> GitHub Actions) i na Linuxu. Engine testovi i 110 host dokaza prolaze na obje platforme,
+> a pluginval prolazi na strictness 10
+> ([izvještaj](docs/VERIFICATION_REPORT.md)).
+> Gotov Windows paket (VST3 + Standalone + izvještaji):
+> [Releases → windows-build](https://github.com/Kowloyd/ehomunizam/releases/tag/windows-build).
+> Svaki push na `main` ga automatski ponovo builda i testira.
 
 ## Šta plugin radi
 
@@ -73,7 +74,7 @@ build\vs2026-hosttest\EhoHostTest_artefacts\Release\EhoHostTest.exe
 ```
 Instalacija: kopiraj folder `EHOMUNIZAM.vst3` u `C:\Program Files\Common Files\VST3\`.
 
-## Testovi (pokreni poslije prvog uspješnog builda)
+## Testovi
 
 ```powershell
 build\vs2026-hosttest\Release\EhoEngineTests.exe
@@ -106,5 +107,6 @@ pluginval: `pluginval.exe --strictness-level 10 --validate-in-process <putanja>\
 - VST3 verzija ima 2080 skrivenih „MIDI CC“ parametara. JUCE ih dodaje da bi MIDI CC radio u VST3.
 - MIDI izlaz iz audio efekta ne podržavaju svi DAW-ovi: Logic i Ableton su ograničeni,
   a Reaper, Bitwig i Cubase rade.
+- Nova instanca plugina se otvara sa presetom 001 *Classic Echorec*.
 - v0.2 sesije se otvaraju u v1.0. Novi parametri tada dobijaju svoje defaultne vrijednosti,
   pa zvuk nije identičan.

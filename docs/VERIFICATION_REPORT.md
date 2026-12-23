@@ -1,6 +1,6 @@
 # EHOMUNIZAM - Verification report
 
-Generated automatically by `EhoHostTest` on 23 Dec 2026 19:08 (plugin version 1.0.0, JUCE 8.0.14).
+Generated automatically by `EhoHostTest` on 23 Dec 2026 19:26 (plugin version 1.0.0, JUCE 8.0.14).
 Nothing in this file is written by hand: every line is the outcome of a test that operates the real editor components and the real processor.
 
 **Summary: 110 proof checks passed, 0 failed.**
@@ -123,7 +123,7 @@ Each row was produced by operating the real editor component. *Audio change* = l
 | tap tempo button is connected (tempo in use 100.0 BPM) | TAP | yes |
 | FREEZE: new input does not reach the frozen drum (difference -339.0 dB) | FREEZE on at 0.75 s, then loud noise vs silence at the input from 1 s, wet only | yes |
 | oversampling Off / 2x / 4x keeps the 75 ms echo in place (peaks at 3600 3600 3599 samples) | impulse, saturation active | yes |
-| RANDOM button changes 27 real parameters, Head 1 lock respected, loop gain 0.47 <= 0.90 | click RANDOM (Vintage mode, Head 1 locked) | yes |
+| RANDOM button changes 25 real parameters, Head 1 lock respected, loop gain 0.37 <= 0.90 | click RANDOM (Vintage mode, Head 1 locked) | yes |
 | UNDO restores all 86 parameters | RANDOM, then UNDO | yes |
 | a saved seed reproduces the same random result | Experimental, seed 12345, twice from the same start | yes |
 | user preset slot: save, persist in file, load, rename, clear | slot 20, user file backed up and restored | yes |
