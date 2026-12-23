@@ -28,7 +28,8 @@ namespace eho::gui
         const dsp::DrumEchoEngine& engine;
         std::array<std::atomic<float>*, dsp::kNumHeads> headTime {}, headOn {};
 
-        float phase = 0.0f;
+        float phase = 0.0f, shake = 0.0f;
+        juce::Random jitter { 99 };
         std::array<float, dsp::kNumHeads> glow {};
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DrumDisplay)

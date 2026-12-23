@@ -44,6 +44,12 @@ namespace eho::presets
         /** Parameter ID → plain value pairs of a preset (used by load and by tests). */
         static std::vector<std::pair<juce::String, float>> getPlainValues (int index);
 
+        /** Parameters that belong to the session / environment, not to a sound:
+            presets and RANDOM never change them (oversampling, limiter, tempo,
+            MIDI output, the DRUM SHAKE and RANDOM buttons, RANDOM mode, MIDI
+            sensitivity). */
+        static bool isSessionSetting (const juce::String& parameterId);
+
     private:
         juce::AudioProcessorValueTreeState& state;
         std::atomic<int> current { -1 };

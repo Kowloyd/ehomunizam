@@ -4,7 +4,7 @@
 # ==============================================================================
 cmake_minimum_required (VERSION 3.22)
 
-project (EHOMUNIZAM VERSION 0.2.0 LANGUAGES C CXX)
+project (EHOMUNIZAM VERSION 1.0.0 LANGUAGES C CXX)
 
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,7 +61,7 @@ juce_add_plugin (Ehomunizam
     # change later (Drum Shake / Random MIDI triggers). On macOS this makes the
     # AU a "MIDI-controlled effect" (aumf), which Logic needs to route MIDI to it.
     NEEDS_MIDI_INPUT            TRUE
-    NEEDS_MIDI_OUTPUT           FALSE
+    NEEDS_MIDI_OUTPUT           TRUE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     AU_MAIN_TYPE                kAudioUnitType_MusicEffect
@@ -74,6 +74,9 @@ set (EHO_PLUGIN_SOURCES
     Source/params/ParameterLayout.cpp
     Source/presets/FactoryPresetData.cpp
     Source/presets/PresetManager.cpp
+    Source/presets/UserPresetStore.cpp
+    Source/random/RandomEngine.cpp
+    Source/midi/MidiMapping.cpp
     Source/gui/PanelLookAndFeel.cpp
     Source/gui/Controls.cpp
     Source/gui/Instruments.cpp

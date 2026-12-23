@@ -46,6 +46,16 @@ namespace eho::gui
         setColour (juce::TextButton::textColourOffId,         colours::engraving);
         setColour (juce::TextButton::textColourOnId,          colours::meterInk);
         setColour (juce::ToggleButton::textColourId,          colours::engraving);
+        setColour (juce::ComboBox::textColourId,              colours::amberLit);
+        setColour (juce::ComboBox::backgroundColourId,        colours::bezel);
+        setColour (juce::ComboBox::outlineColourId,           colours::chromeMid);
+        setColour (juce::ComboBox::arrowColourId,             colours::amber);
+        setColour (juce::AlertWindow::backgroundColourId,     colours::plateDark);
+        setColour (juce::AlertWindow::textColourId,           colours::engraving);
+        setColour (juce::AlertWindow::outlineColourId,        colours::chromeMid);
+        setColour (juce::TextEditor::backgroundColourId,      colours::meterFace);
+        setColour (juce::TextEditor::textColourId,            colours::meterInk);
+        setColour (juce::TextEditor::outlineColourId,         colours::chromeMid);
         setColour (juce::PopupMenu::backgroundColourId,       colours::plateDark);
         setColour (juce::PopupMenu::textColourId,             colours::engraving);
         setColour (juce::PopupMenu::headerTextColourId,       colours::amber);
@@ -277,5 +287,46 @@ namespace eho::gui
     juce::Font PanelLookAndFeel::getLabelFont (juce::Label& l)
     {
         return l.getFont();   // sizes are set by the owning control in resized()
+    }
+
+    // -------------------------------------------------------------------------
+    void PanelLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool isButtonDown,
+                                         int, int, int, int, juce::ComboBox& box)
+    {
+        const auto area = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
+        const float corner = area.getHeight() * 0.15f;
+
+        // black instrument window with a thin chrome rim
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1d1a18), 0.0f, 0.0f,
+                                                 colours::bezel, 0.0f, (float) height, false));
+        g.fillRoundedRectangle (area, corner);
+        g.setColour ((box.hasKeyboardFocus (true) || isButtonDown ? colours::amber : colours::chromeMid).withAlpha (0.7f));
+        g.drawRoundedRectangle (area, corner, 1.0f);
+
+        // arrow
+        const float a = area.getHeight() * 0.22f;
+        const juce::Point<float> c (area.getRight() - area.getHeight() * 0.55f, area.getCentreY());
+        juce::Path arrow;
+        arrow.addTriangle (c.x - a, c.y - a * 0.5f, c.x + a, c.y - a * 0.5f, c.x, c.y + a * 0.6f);
+        g.setColour (box.isEnabled() ? colours::amber : colours::disabled);
+        g.fillPath (arrow);
+    }
+
+    juce::Font PanelLookAndFeel::getComboBoxFont (juce::ComboBox& box)
+    {
+        return font ((float) box.getHeight() * 0.55f, true);
+    }
+
+    void PanelLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
+    {
+        label.setBounds (box.getLocalBounds().withTrimmedLeft (juce::roundToInt ((float) box.getHeight() * 0.25f))
+                                             .withTrimmedRight (box.getHeight()));
+        label.setFont (getComboBoxFont (box));
+        label.setColour (juce::Label::textColourId, colours::amberLit);
+    }
+
+    juce::Font PanelLookAndFeel::getPopupMenuFont()
+    {
+        return font (14.0f, true);
     }
 }

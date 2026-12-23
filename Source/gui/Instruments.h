@@ -41,6 +41,7 @@ namespace eho::gui
         void tick();
         void paint (juce::Graphics&) override;
         float getBrightness() const noexcept { return brightness; }
+        const juce::String& getCaption() const noexcept { return caption; }
 
     private:
         juce::String caption;

@@ -56,6 +56,11 @@ namespace eho::gui
         const float newPhase = engine.getDrumPhase();
         if (std::abs (newPhase - phase) > 1.0e-4f) { phase = newPhase; changed = true; }
 
+        // DRUM SHAKE: the drawing trembles with the real disturbance level
+        const float newShake = engine.getShakeLevel();
+        if (newShake > 0.005f || shake > 0.005f) changed = true;
+        shake = newShake;
+
         for (size_t h = 0; h < glow.size(); ++h)
         {
             // fast attack, ~250 ms visual release
@@ -77,6 +82,12 @@ namespace eho::gui
 
         const float bezelR   = size * 0.5f - 13.0f * s;   // leave room for head labels
         const float housingR = bezelR * 0.90f;
+
+        // mechanical disturbance: shift the whole mechanism a little
+        juce::Graphics::ScopedSaveState saveState (g);
+        if (shake > 0.005f)
+            g.addTransform (juce::AffineTransform::translation ((jitter.nextFloat() - 0.5f) * 5.0f * s * shake,
+                                                                (jitter.nextFloat() - 0.5f) * 5.0f * s * shake));
         const float drumR    = housingR * 0.72f;
         const float headR    = housingR * 0.87f;
 
@@ -141,8 +152,10 @@ namespace eho::gui
         {
             const float t     = headTime[h]->load();
             const bool  on    = headOn[h]->load() >= 0.5f;
-            const float angle = kRecordAngle + kSpanAngle * headFraction (t);
-            const auto fill   = on ? colours::amberOff.interpolatedWith (colours::amberLit, glow[h]) : colours::bezel;
+            const float wobble = shake > 0.005f ? (jitter.nextFloat() - 0.5f) * 0.25f * shake : 0.0f;
+            const float angle = kRecordAngle + kSpanAngle * headFraction (t) + wobble;
+            const float light = juce::jmin (1.0f, glow[h] + 0.6f * shake);
+            const auto fill   = on ? colours::amberOff.interpolatedWith (colours::amberLit, light) : colours::bezel;
             drawHead (angle, fill, on ? juce::Colours::black : colours::disabled, juce::String ((int) h + 1));
         }
     }

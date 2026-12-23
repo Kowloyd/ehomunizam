@@ -49,6 +49,12 @@ namespace eho::gui
 
         juce::Font getLabelFont (juce::Label&) override;
 
+        void drawComboBox (juce::Graphics&, int width, int height, bool isButtonDown,
+                           int buttonX, int buttonY, int buttonW, int buttonH, juce::ComboBox&) override;
+        juce::Font getComboBoxFont (juce::ComboBox&) override;
+        void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+        juce::Font getPopupMenuFont() override;
+
         // ---- shared drawing helpers (also used by the editor background) ----
         static juce::Font font (float height, bool bold = false);
 

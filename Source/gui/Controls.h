@@ -29,8 +29,17 @@ namespace eho::gui
         void resized() override;
         void mouseEnter (const juce::MouseEvent&) override;
         void mouseExit (const juce::MouseEvent&) override;
+        void mouseDown (const juce::MouseEvent&) override;
 
         juce::Slider& getSlider() noexcept { return slider; }
+        const juce::String& getParameterID() const noexcept { return parameterID; }
+
+        /** Text shown instead of the name (e.g. the synced division "1/8 D");
+            empty = show the name. */
+        void setOverrideText (const juce::String& text);
+
+        /** Right-click handler (the editor uses it for MIDI Learn). */
+        std::function<void (Knob&)> onRightClick;
         /** The label that accepts typed values (used by tests). */
         juce::Label&  getEditableLabel() noexcept { return layout == Layout::vertical ? caption : value; }
 
@@ -38,7 +47,8 @@ namespace eho::gui
         void refreshText();
 
         const Layout layout;
-        const juce::String name;
+        const juce::String name, parameterID;
+        juce::String overrideText;
         juce::Slider slider;
         juce::Label  caption, value;
         bool hovering = false, dragging = false;
@@ -69,5 +79,33 @@ namespace eho::gui
         int selected = 0;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ToggleSwitch)
+    };
+
+    // -------------------------------------------------------------------------
+    /** The large DRUM SHAKE switch. Pressing it sets the automatable "shake"
+        parameter for as long as it is held (the engine's trigger mode decides
+        what press and release mean: momentary, toggle or one-shot). It lights
+        up with the real disturbance level of the engine. */
+    class ShakeButton final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        ShakeButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramID,
+                     std::function<float()> levelSource);
+
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void tick();
+
+        bool isHeldDown() const noexcept { return held; }
+        bool isOn() const noexcept       { return paramOn; }
+
+    private:
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        std::function<float()> level;
+        float glow = 0.0f;
+        bool held = false, paramOn = false;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShakeButton)
     };
 }

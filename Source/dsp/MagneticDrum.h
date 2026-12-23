@@ -75,6 +75,13 @@ namespace eho::dsp
             data[(size_t) track * size + writeIndex] = value;
         }
 
+        /** What is magnetised at the record head right now: the material written
+            one full revolution ago (used by FREEZE, which keeps it unchanged). */
+        float peekAtRecordHead (int track) const noexcept
+        {
+            return data[(size_t) track * size + writeIndex];
+        }
+
         /** Rotate the drum by one sample (after all tracks have been written). */
         void advance() noexcept                     { writeIndex = (writeIndex + 1) & mask; }
 
@@ -84,11 +91,13 @@ namespace eho::dsp
         float read (int track, float delaySamples) const noexcept
         {
             const float* t   = data.data() + (size_t) track * size;
-            // Position of the sample written `delay` samples ago.
-            const float pos  = (float) writeIndex - delaySamples;
-            const float fl   = std::floor (pos);
-            const float frac = pos - fl;
-            const auto  i0   = (uint32_t) ((int64_t) fl & (int64_t) mask);
+            // Position of the sample written `delay` samples ago. Computed in
+            // double precision: with float, the fraction would be quantised to
+            // ~1/64 sample on a 4-second drum, audible in slow pitch glides.
+            const double pos  = (double) writeIndex - (double) delaySamples;
+            const double fl   = std::floor (pos);
+            const float  frac = (float) (pos - fl);
+            const auto   i0   = (uint32_t) ((int64_t) fl & (int64_t) mask);
 
             const float xm1 = t[(i0 - 1u) & mask];
             const float x0  = t[i0];

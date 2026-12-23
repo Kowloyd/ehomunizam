@@ -412,6 +412,139 @@ static void testPanningAndLayouts()
     check (allFinite (d.l) && maxAbs (d.l, 400) > 0.5f, "NaN input sample is rejected, engine keeps running");
 }
 
+// ---------------------------------------------------------------- v1.0 features
+static void testAllFeaturesStable()
+{
+    std::puts ("v1.0: every feature at its maximum");
+    std::mt19937 rng (77);
+    std::uniform_real_distribution<float> noiseDist (-1.0f, 1.0f);
+
+    for (int os : { 1, 2, 4 })
+    {
+        DrumEchoEngine e;
+        e.prepare (48000.0, 2, 2);
+        EngineParameters p;
+        p.mode = OperatingMode::experimental;
+        p.headFeedback = { 1.0f, 1.0f, 1.0f, 1.0f };
+        p.headCrossFeedback = { 1.0f, 1.0f, 1.0f, 1.0f };
+        p.headPitch = { 12.0f, -12.0f, 7.0f, -5.0f };
+        p.headRoute = { 1, 2, 3, 0 };
+        p.feedbackMaster = 1.0f;
+        p.driveDb = 18.0f; p.saturation = 1.0f; p.hysteresis = 1.0f; p.degradation = 1.0f; p.noise = 1.0f;
+        p.wear = Wear::worn;
+        p.wow = 1.0f; p.flutter = 1.0f; p.drift = 1.0f; p.mechanicalNoise = 1.0f;
+        p.feedbackDrive = 1.0f; p.feedbackTone = 1.0f; p.reverse = true;
+        p.oversampling = os;
+        p.limiter = true;
+        p.shakeIntensity = 1.0f; p.shakeChaos = 1.0f; p.shakeSpeed = 1.0f;
+        p.inputGainDb = 12.0f; p.mix = 1.0f;
+        e.setParameters (p, true);
+
+        Buffers b (48000 * 6);
+        for (size_t i = 0; i < 48000 * 2; ++i) { b.l[i] = noiseDist (rng); b.r[i] = noiseDist (rng); }
+        e.pressShake (1.0f);
+        run (e, b, 128);
+        e.releaseShake();
+
+        const float peak = std::max (maxAbs (b.l), maxAbs (b.r));
+        check (allFinite (b.l) && allFinite (b.r) && peak <= 1.0f,
+               "oversampling " + std::to_string (os) + "x, all features max + shake + limiter: finite, peak "
+               + std::to_string (peak) + " (<= 0 dBFS)");
+    }
+}
+
+static void testFreezeHoldsTheDrum()
+{
+    std::puts ("v1.0: freeze");
+    DrumEchoEngine e;
+    e.prepare (48000.0, 1, 1);
+    auto p = singleHead (100.0f);
+    e.setParameters (p, true);
+
+    Buffers b (48000 * 7);                           // longer than one drum revolution (≈5.5 s at 48 kHz)
+    b.l[0] = 1.0f;                                   // impulse recorded before the freeze
+    for (size_t start = 0; start < b.l.size(); start += 256)
+    {
+        if (start == 4096) { p.freeze = true; e.setParameters (p); }
+        if (start >= 48000)                           // new loud input while frozen
+            for (size_t i = start; i < std::min (start + 256, b.l.size()); ++i) b.l[i] = 0.9f;
+        float* ch[2] = { b.l.data() + start, b.r.data() + start };
+        const float* in[2] = { ch[0], ch[0] };
+        e.process (in, ch, (int) std::min<size_t> (256, b.l.size() - start));
+    }
+    // the impulse comes round again once per drum revolution; the new input never appears
+    const double circumference = e.getDrumCircumferenceSeconds();
+    const size_t again = (size_t) std::lround (circumference * 48000.0) + 4800;
+    check (again < b.l.size() && std::abs (b.l[again]) > 0.5f,
+           "frozen impulse returns after one drum revolution (" + std::to_string (circumference) + " s)");
+}
+
+static void testLimiterCeiling()
+{
+    std::puts ("v1.0: output limiter");
+    DrumEchoEngine e;
+    e.prepare (48000.0, 2, 2);
+    EngineParameters p;
+    p.limiter = true;
+    p.inputGainDb = 24.0f;
+    p.outputGainDb = 12.0f;
+    e.setParameters (p, true);
+    Buffers b (48000);
+    for (size_t i = 0; i < b.l.size(); ++i) b.l[i] = b.r[i] = 0.8f * std::sin (2.0f * kPi * 200.0f * (float) i / 48000.0f);
+    run (e, b);
+    const float peak = std::max (maxAbs (b.l), maxAbs (b.r));
+    check (peak <= 1.0f && e.getLimiterReductionDb() < -1.0f,
+           "+36 dB of gain stays below 0 dBFS with the limiter (peak " + std::to_string (peak) + ")");
+}
+
+static void testOversamplingLatencyCompensated()
+{
+    std::puts ("v1.0: oversampling latency compensation");
+    for (int os : { 1, 2, 4 })
+    {
+        DrumEchoEngine e;
+        e.prepare (48000.0, 1, 1);
+        auto p = singleHead (100.0f);
+        p.oversampling = os;
+        p.saturation = 0.5f;
+        e.setParameters (p, true);
+        Buffers b (6000);
+        b.l[0] = 0.5f;
+        run (e, b, 64, 1);
+        const size_t pos = argMaxAbs (b.l, 1);
+        check (pos >= 4798 && pos <= 4802, std::to_string (os) + "x: echo peak at sample " + std::to_string (pos) + " (expected 4800)");
+    }
+}
+
+static void testShakeTriggerModes()
+{
+    std::puts ("v1.0: DRUM SHAKE trigger modes");
+    ShakeEnvelope env;
+    env.prepare (48000.0);
+    ShakeSettings s;
+
+    s.mode = ShakeMode::momentary; env.setSettings (s); env.reset();
+    env.press (1.0f);
+    for (int i = 0; i < 4800; ++i) env.next();
+    const bool heldOn = env.isActive();
+    env.release();
+    for (int i = 0; i < 48000 * 3; ++i) env.next();
+    check (heldOn && ! env.isActive(), "momentary: active while held, recovers after release");
+
+    s.mode = ShakeMode::toggle; env.setSettings (s); env.reset();
+    env.press (1.0f); env.release();
+    for (int i = 0; i < 48000; ++i) env.next();
+    const bool stillOn = env.isActive();
+    env.press (1.0f);
+    for (int i = 0; i < 48000 * 3; ++i) env.next();
+    check (stillOn && ! env.isActive(), "toggle: first press on, second press off");
+
+    s.mode = ShakeMode::oneShot; s.durationS = 0.5f; s.recoveryS = 0.2f; env.setSettings (s); env.reset();
+    env.press (1.0f); env.release();
+    for (int i = 0; i < 48000 * 2; ++i) env.next();
+    check (! env.isActive(), "one-shot: ends by itself after DURATION + RECOVERY");
+}
+
 static void testPerformance()
 {
     std::puts ("Performance");
@@ -444,6 +577,11 @@ int main()
     testNoClicksUnderAutomation();
     testDrumSpeedSweepIsClean();
     testPanningAndLayouts();
+    testAllFeaturesStable();
+    testFreezeHoldsTheDrum();
+    testLimiterCeiling();
+    testOversamplingLatencyCompensated();
+    testShakeTriggerModes();
     testPerformance();
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED",

@@ -29,21 +29,25 @@ namespace
     }
 
     /** Through VST3 a host sees numeric parameter IDs, so hosted parameters are
-        found by their display name, mapped from our stable string IDs. */
+        found by their display name, taken from a reference instance. */
+    /** Created on first use, destroyed explicitly before JUCE shuts down. */
+    std::unique_ptr<EhoAudioProcessor>& reference()
+    {
+        static std::unique_ptr<EhoAudioProcessor> instance;
+        if (instance == nullptr) instance = std::make_unique<EhoAudioProcessor>();
+        return instance;
+    }
+
     juce::String displayNameFor (const juce::String& id)
     {
-        static const std::map<juce::String, juce::String> globals {
-            { "drum_speed", "Drum Speed" }, { "fb_master", "Feedback Master" }, { "mode", "Mode" },
-            { "in_gain", "Input Gain" }, { "out_gain", "Output Gain" }, { "mix", "Dry/Wet" }, { "width", "Stereo Width" } };
-        if (auto it = globals.find (id); it != globals.end())
-            return it->second;
+        if (auto* p = reference()->getState().getParameter (id))
+            return p->getName (64);
+        return {};
+    }
 
-        // headN_xxx
-        const auto head = id.substring (4, 5);
-        const auto what = id.fromFirstOccurrenceOf ("_", false, false);
-        const std::map<juce::String, juce::String> fields {
-            { "time", "Time" }, { "level", "Level" }, { "pan", "Pan" }, { "fb", "Feedback" }, { "on", "On" } };
-        return "Head " + head + " " + fields.at (what);
+    int expectedParameterCount()
+    {
+        return reference()->getParameters().size();
     }
 
     bool isOurs (juce::AudioProcessorParameter* p)
@@ -149,7 +153,8 @@ namespace
             if (isOurs (p)) { ++ours; automatable = automatable && p->isAutomatable(); }
             else if (p->getName (64).startsWith ("MIDI CC")) { ++midiCC; }
         }
-        check (ours == 27, "plugin parameters: " + juce::String (ours) + " (4 heads x 5 + 7 global); plus "
+        check (ours == expectedParameterCount(), "plugin parameters: " + juce::String (ours) + " (expected "
+               + juce::String (expectedParameterCount()) + "); plus "
                + juce::String (midiCC) + " hidden MIDI-CC parameters added by JUCE for VST3 MIDI input");
         check (automatable, "all plugin parameters automatable");
 
@@ -173,26 +178,30 @@ namespace
                "program names visible to host: 1 = '" + plugin->getProgramName (0) + "', 100 = '" + plugin->getProgramName (99) + "'");
         {
             EhoAudioProcessor reference;   // only used to convert plain preset values to normalised ones
-            int mismatches = 0;
+            int mismatches = 0, values = 0;
             for (int i = 0; i < 100; ++i)
             {
                 plugin->setCurrentProgram (i);
                 for (auto& [id, plain] : eho::presets::PresetManager::getPlainValues (i))
                 {
+                    ++values;
                     const float expected = reference.getState().getParameter (id)->convertTo0to1 (plain);
                     auto* hosted = findParam (*plugin, id);
                     if (hosted == nullptr || std::abs (hosted->getValue() - expected) > 1.0e-4f)
                         ++mismatches;
                 }
             }
-            check (mismatches == 0, "all 100 presets selected through the VST3 program list set all 27 parameters exactly ("
-                   + juce::String (mismatches) + " mismatches in 2700 values)");
+            check (mismatches == 0, "all 100 presets selected through the VST3 program list set their parameters exactly ("
+                   + juce::String (mismatches) + " mismatches in " + juce::String (values) + " values)");
         }
 
         // ---- echo timing through the real binary --------------------------------------
         plugin->setPlayConfigDetails (2, 2, 48000.0, 512);
         for (auto* p : plugin->getParameters())          // start from defaults (the program test changed everything)
             if (isOurs (p)) p->setValueNotifyingHost (p->getDefaultValue());
+        // bare drum for an exact timing measurement: no modulation, no coloration
+        for (auto id : { "wow", "flutter", "drift", "saturation", "hysteresis", "degradation", "noise", "mech_noise" })
+            if (auto* p = findParam (*plugin, id)) p->setValueNotifyingHost (0.0f);
         setPlain (*plugin, "mix", 100.0f);
         setPlain (*plugin, "fb_master", 0.0f);
         for (int h = 1; h <= 4; ++h)
@@ -293,7 +302,7 @@ namespace
         }
         check (second->getCurrentProgram() == plugin->getCurrentProgram(),
                "current preset restored with the session (" + plugin->getProgramName (plugin->getCurrentProgram()) + ")");
-        check (same && compared == 27, "state restored into a new instance: all " + juce::String (compared) + " parameters identical ("
+        check (same && compared == expectedParameterCount(), "state restored into a new instance: all " + juce::String (compared) + " parameters identical ("
                + juce::String ((int) state.getSize()) + " bytes)");
 
         plugin->releaseResources();
@@ -337,6 +346,24 @@ namespace
                    + juce::String (img.getHeight()) + " -> " + file.getFileName());
         }
 
+        // every page at the medium size
+        if (auto* ed = dynamic_cast<eho::gui::EhoEditor*> (editor.get()))
+        {
+            editor->setSize (1400, 387);
+            for (int page = 0; page < eho::gui::EhoEditor::kNumPages; ++page)
+            {
+                ed->setPage (page);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+                auto img = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+                auto file = outDir.getChildFile ("gui_page" + juce::String (page + 1) + ".png");
+                file.deleteFile();
+                juce::FileOutputStream os (file);
+                juce::PNGImageFormat().writeImageToStream (img, os);
+                check (img.isValid(), "snapshot of page " + juce::String (page + 1) + " -> " + file.getFileName());
+            }
+            ed->setPage (0);
+        }
+
         // state remembers the editor size
         editor->setSize (1820, juce::roundToInt (1820.0f * 387.0f / 1400.0f));
         check (processor.getSavedEditorWidth() == 1820, "editor size stored in plugin state");
@@ -363,6 +390,7 @@ int main (int argc, char* argv[])
 
     proof::Result R;
     proof::proveConnections (R);
+    proof::proveFeatures (R);
     proof::provePresets (R);
     failures += R.failed;
 
@@ -380,6 +408,8 @@ int main (int argc, char* argv[])
     const auto reportFile = outDir.getChildFile ("VERIFICATION_REPORT.md");
     reportFile.replaceWithText (report.joinIntoString ("\n") + "\n");
     std::printf ("\nReport written to %s\n", reportFile.getFullPathName().toRawUTF8());
+
+    reference().reset();
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL HOST TESTS PASSED" : "HOST TESTS FAILED",
                  failures, failures == 1 ? "" : "s");

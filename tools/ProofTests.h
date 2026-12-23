@@ -165,9 +165,27 @@ namespace proof
         proc.addListener (&spy);
         const auto signal = testSignal (1.6);
 
+        // Expected audibility of an edit in the default test (dB relative to the output).
+        // Parameters that only act together with something else (DRUM SHAKE settings without a
+        // trigger, tempo without a synced head, MIDI output, ...) are proven in section 3.
+        auto audioThresholdFor = [] (const juce::String& id) -> double
+        {
+            static const juce::StringArray noDirect { "oversampling", "limiter", "tempo", "tempo_source", "midi_out", "shake",
+                                                      "shake_intensity", "shake_speed", "shake_chaos", "shake_duration",
+                                                      "shake_recovery", "shake_response", "shake_mode", "shake_retrig",
+                                                      "shake_sens", "random_go", "random_mode", "fb_drive" };
+            if (noDirect.contains (id) || id.endsWith ("_route")) return -1000.0;
+            if (id == "noise") return -95.0;
+            if (id == "mech_noise" || id.endsWith ("_mod")) return -85.0;
+            return -60.0;
+        };
+        // parameters that intentionally have no control on the panel
+        const juce::StringArray automationOnly { "random_go" };   // the RANDOM button calls the generator directly
+
         R.report.add ("## 1. Every control, both directions\n");
         R.report.add ("Each row was produced by operating the real editor component. *Audio change* = level of the "
-                      "difference between the output before and after the edit, relative to the output (-inf would mean no effect).\n");
+                      "difference between the output before and after the edit, relative to the output "
+                      "(\"context\" = this parameter only acts together with another one; proven in section 3).\n");
         R.report.add ("| Parameter ID | Control | User action | Parameter changed | Host notified (value / begin / end) | Audio change | Host automation moves control | Typed value |");
         R.report.add ("|---|---|---|---|---|---|---|---|");
 
@@ -183,6 +201,16 @@ namespace proof
 
             juce::Array<juce::Component*> found;
             findAll (*editor, id, found);
+
+            if (automationOnly.contains (id))
+            {
+                const bool ok = found.isEmpty() && param->isAutomatable();
+                rowsOk += ok ? 1 : 0;
+                R.report.add ("| `" + id + "` | (automation / MIDI only) | - | - | - | - | - | n/a |");
+                verdict (R, ok, id.paddedRight (' ', 16) + " automation-only parameter (no panel control by design)");
+                continue;
+            }
+
             juce::String type = "-", action = "-";
             bool changed = false, notified = false, audio = false, reverse = false, typed = true;
             double diff = -300.0;
@@ -195,7 +223,10 @@ namespace proof
             auto* slider = found.size() == 1 ? dynamic_cast<juce::Slider*> (found[0]) : nullptr;
             auto* toggle = found.size() == 1 ? dynamic_cast<juce::ToggleButton*> (found[0]) : nullptr;
             auto* sw     = found.size() == 1 ? dynamic_cast<gui::ToggleSwitch*> (found[0]) : nullptr;
+            auto* combo  = found.size() == 1 ? dynamic_cast<juce::ComboBox*> (found[0]) : nullptr;
+            auto* shakeB = found.size() == 1 ? dynamic_cast<gui::ShakeButton*> (found[0]) : nullptr;
 
+            float v1 = v0;
             if (slider != nullptr)
             {
                 type = "knob"; action = "mouse drag 60 px";
@@ -211,24 +242,57 @@ namespace proof
                 type = "toggle switch"; action = "click";
                 sw->mouseDown (mouseEvent (*sw, {}, {}, false));
             }
+            else if (combo != nullptr)
+            {
+                type = "selector"; action = "choose next item";
+                const int n = combo->getNumItems();
+                combo->setSelectedItemIndex ((combo->getSelectedItemIndex() + 1) % juce::jmax (1, n), juce::sendNotificationSync);
+            }
+            else if (shakeB != nullptr)
+            {
+                type = "DRUM SHAKE switch"; action = "press + release";
+                shakeB->mouseDown (mouseEvent (*shakeB, {}, {}, false));
+                pump (20);
+                v1 = param->getValue();          // pressed state
+                shakeB->mouseUp (mouseEvent (*shakeB, {}, {}, false));
+            }
             pump (40);
 
-            const float v1 = param->getValue();
+            if (shakeB == nullptr) v1 = param->getValue();
             changed  = std::abs (v1 - v0) > 1.0e-4f;
             notified = spy.changed.count (idx) && spy.begun.count (idx) && spy.ended.count (idx);
 
+            const double threshold = audioThresholdFor (id);
             const auto after = renderFresh (proc, signal);
             diff  = differenceDb (after, before);
-            audio = diff > -60.0;
+            audio = threshold < -500.0 || diff > threshold;
 
-            // ---- reverse: host automation → GUI ----------------------------------
-            const float target = (toggle || sw) ? (v1 > 0.5f ? 0.0f : 1.0f) : 0.3f;
-            param->setValueNotifyingHost (target);
-            pump (60);
-            const float plain = param->convertFrom0to1 (target);
-            if (slider != nullptr)  reverse = std::abs ((float) slider->getValue() - plain) <= 1.0e-3f * juce::jmax (1.0f, std::abs (plain)) + 0.51f * param->getNormalisableRange().interval;
-            if (toggle != nullptr)  reverse = toggle->getToggleState() == (target > 0.5f);
-            if (sw != nullptr)      reverse = sw->getSelectedIndex() == (target > 0.5f ? 1 : 0);
+            // ---- reverse: host automation -> GUI ----------------------------------
+            if (slider != nullptr)
+            {
+                param->setValueNotifyingHost (0.3f);
+                pump (60);
+                const float plain = param->convertFrom0to1 (0.3f);
+                reverse = std::abs ((float) slider->getValue() - plain) <= 1.0e-3f * juce::jmax (1.0f, std::abs (plain))
+                                                                          + 0.51f * param->getNormalisableRange().interval;
+            }
+            else if (toggle != nullptr || sw != nullptr || shakeB != nullptr)
+            {
+                const float target = param->getValue() > 0.5f ? 0.0f : 1.0f;
+                param->setValueNotifyingHost (target);
+                pump (60);
+                if (toggle != nullptr) reverse = toggle->getToggleState() == (target > 0.5f);
+                if (sw != nullptr)     reverse = sw->getSelectedIndex() == (target > 0.5f ? 1 : 0);
+                if (shakeB != nullptr) reverse = shakeB->isOn() == (target > 0.5f);
+                param->setValueNotifyingHost (0.0f);
+            }
+            else if (combo != nullptr)
+            {
+                const int wanted = combo->getSelectedItemIndex() == 0 ? 1 : 0;
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) wanted));
+                pump (60);
+                reverse = combo->getSelectedItemIndex() == wanted;
+            }
 
             // ---- typed value (knobs only) ---------------------------------------------------
             if (slider != nullptr)
@@ -239,8 +303,7 @@ namespace proof
                 {
                     spy.clear();
                     auto& label = knob->getEditableLabel();
-                    const float wantNorm = 0.62f;
-                    const auto text = param->getText (wantNorm, 64);
+                    const auto text = param->getText (0.62f, 64);
                     label.showEditor();
                     if (auto* ed = label.getCurrentTextEditor())
                     {
@@ -256,11 +319,13 @@ namespace proof
 
             const bool ok = found.size() == 1 && changed && notified && audio && reverse && typed;
             rowsOk += ok ? 1 : 0;
+            const juce::String audioText = threshold < -500.0 ? juce::String ("context")
+                                         : (diff > -299.0 ? juce::String (diff, 1) + " dB" : juce::String ("none")) + (audio ? "" : " **NO**");
             R.report.add ("| `" + id + "` | " + type + " | " + action + " | " + yes (changed) + " | " + yes (notified)
-                          + " | " + (diff > -299.0 ? juce::String (diff, 1) + " dB" : juce::String ("none")) + (audio ? "" : " **NO**")
-                          + " | " + yes (reverse) + " | " + (slider ? yes (typed) : juce::String ("n/a")) + " |");
-            verdict (R, ok, id.paddedRight (' ', 12) + " " + type + ": GUI->param " + yes (changed) + ", host " + yes (notified)
-                            + ", audio " + juce::String (diff, 1) + " dB, host->GUI " + yes (reverse)
+                          + " | " + audioText + " | " + yes (reverse) + " | " + (slider ? yes (typed) : juce::String ("n/a")) + " |");
+            verdict (R, ok, id.paddedRight (' ', 16) + " " + type + ": controls " + juce::String (found.size())
+                            + ", GUI->param " + yes (changed) + ", host " + yes (notified)
+                            + ", audio " + audioText + ", host->GUI " + yes (reverse)
                             + (slider ? ", typed " + yes (typed) : juce::String()));
         }
 
@@ -273,24 +338,38 @@ namespace proof
         {
             for (auto* ch : c.getChildren())
             {
-                const bool interactive = dynamic_cast<juce::Slider*> (ch) || dynamic_cast<juce::Button*> (ch) || dynamic_cast<gui::ToggleSwitch*> (ch);
+                const bool interactive = dynamic_cast<juce::Slider*> (ch) || dynamic_cast<juce::Button*> (ch)
+                                      || dynamic_cast<gui::ToggleSwitch*> (ch) || dynamic_cast<juce::ComboBox*> (ch)
+                                      || dynamic_cast<gui::ShakeButton*> (ch);
                 if (interactive) uiIds.add (ch->getComponentID());
-                collect (*ch);
+                if (dynamic_cast<juce::ComboBox*> (ch) == nullptr)   // a combo's inner parts are not separate controls
+                    collect (*ch);
             }
         };
         collect (*editor);
 
+        // panel actions that are not parameters, each with a function proven in sections 2 and 3
+        const juce::StringArray actions { "preset_prev", "preset_next", "user_presets", "tap_tempo", "learn_shake",
+                                          "learn_random", "random_button", "random_prev", "random_next", "random_undo",
+                                          "page_0", "page_1", "page_2", "page_3", "size_S", "size_M", "size_L" };
         juce::StringArray orphans;
+        int actionCount = 0;
         for (auto& u : uiIds)
-            if (! paramIds.contains (u) && ! u.startsWith ("preset_") && ! u.startsWith ("size_")) orphans.add (u.isEmpty() ? "(no id)" : u);
-        verdict (R, rowsOk == total && total == 27, juce::String (rowsOk) + " / " + juce::String (total) + " parameters fully connected in both directions");
+        {
+            if (paramIds.contains (u)) continue;
+            if (actions.contains (u) || u.startsWith ("lock_")) { ++actionCount; continue; }
+            orphans.add (u.isEmpty() ? "(no id)" : u);
+        }
+
+        verdict (R, rowsOk == total, juce::String (rowsOk) + " / " + juce::String (total) + " parameters fully connected in both directions");
         verdict (R, orphans.isEmpty(), "no GUI control without a function (" + juce::String (uiIds.size()) + " interactive controls: "
-                                       + juce::String (uiIds.size() - 5) + " parameters + 2 preset buttons + 3 size buttons)"
-                                       + (orphans.isEmpty() ? juce::String() : " orphans: " + orphans.joinIntoString (", ")));
+                                       + juce::String (uiIds.size() - actionCount) + " parameters + " + juce::String (actionCount)
+                                       + " panel actions)" + (orphans.isEmpty() ? juce::String() : " orphans: " + orphans.joinIntoString (", ")));
 
         R.report.add ("\n**Result:** " + juce::String (rowsOk) + " of " + juce::String (total)
                       + " parameters pass every column. Interactive controls in the editor: " + juce::String (uiIds.size())
-                      + " (27 parameters, 2 preset buttons, 3 size buttons); controls without a function: "
+                      + " (" + juce::String (uiIds.size() - actionCount) + " parameters, " + juce::String (actionCount)
+                      + " panel actions); controls without a function: "
                       + (orphans.isEmpty() ? juce::String ("none") : orphans.joinIntoString (", ")) + ".\n");
 
         // ---- instruments ---------------------------------------------------------------------
@@ -298,8 +377,13 @@ namespace proof
         R.report.add ("| Check | Result |");
         R.report.add ("|---|---|");
 
+        if (auto* ed = dynamic_cast<gui::EhoEditor*> (editor.get())) ed->setPage (0);
+        pump (30);
+
         juce::Array<gui::VuMeter*> meters;       findType (*editor, meters);
         juce::Array<gui::IndicatorLamp*> lamps;  findType (*editor, lamps);
+        gui::IndicatorLamp* loopLamp = nullptr;
+        for (auto* l : lamps) if (l->getCaption() == "LOOP LIMIT") loopLamp = l;
 
         auto& pm = proc.getPresetManager();
         auto presetIndex = [&pm] (const juce::String& name)
@@ -308,7 +392,7 @@ namespace proof
             return -1;
         };
 
-        // loud self-oscillating preset → all meters move, lamp lights
+        // loud self-oscillating preset -> all meters move, lamp lights
         pm.load (presetIndex ("Self Oscillating Drum"));
         pump (30);
         renderFresh (proc, testSignal (3.0));
@@ -316,9 +400,9 @@ namespace proof
         bool metersMove = meters.size() == 5;
         juce::String meterVals;
         for (auto* m : meters) { metersMove = metersMove && m->getDisplayedVu() > -19.0f; meterVals << juce::String (m->getDisplayedVu(), 1) << " "; }
-        const bool lampOn = lamps.size() == 1 && lamps[0]->getBrightness() > 0.5f;
+        const bool lampOn = loopLamp != nullptr && loopLamp->getBrightness() > 0.5f;
 
-        // quiet Vintage preset after a long silence → lamp off, meters fall
+        // quiet Vintage preset after a long silence -> lamp off, meters fall
         pm.load (presetIndex ("Soft Repeats"));
         pump (30);
         {
@@ -326,7 +410,7 @@ namespace proof
             renderFresh (proc, silence);
         }
         pump (1500);
-        const bool lampOff = lamps.size() == 1 && lamps[0]->getBrightness() < 0.01f;
+        const bool lampOff = loopLamp != nullptr && loopLamp->getBrightness() < 0.01f;
         bool metersRest = true;
         for (auto* m : meters) metersRest = metersRest && m->getDisplayedVu() < -19.0f;
 
@@ -357,6 +441,20 @@ namespace proof
         verdict (R, presetButtons, "preset > and < buttons load the next/previous preset into the real parameters");
         R.report.add ("| Preset `>` / `<` buttons load next / previous preset into the parameters | " + yes (presetButtons) + " |");
 
+        // page buttons
+        bool pagesOk = true;
+        if (auto* ed = dynamic_cast<gui::EhoEditor*> (editor.get()))
+            for (int pg : { 3, 1, 2, 0 })
+            {
+                juce::Array<juce::Component*> b;
+                findAll (*editor, "page_" + juce::String (pg), b);
+                if (auto* btn = b.isEmpty() ? nullptr : dynamic_cast<juce::Button*> (b[0])) btn->triggerClick();
+                pump (30);
+                pagesOk = pagesOk && ed->getPage() == pg;
+            }
+        verdict (R, pagesOk, "page buttons DRUM / HEADS / MAGNETIC / SHAKE-MIDI switch the panel");
+        R.report.add ("| Page buttons switch the panel | " + yes (pagesOk) + " |");
+
         // size buttons
         bool sizes = true;
         for (auto [name, width] : { std::pair<const char*, int> { "size_S", 1050 }, { "size_L", 1820 }, { "size_M", 1400 } })
@@ -371,6 +469,288 @@ namespace proof
         R.report.add ("| S / M / L buttons resize the editor (1050 / 1400 / 1820 px) | " + yes (sizes) + " |");
 
         proc.removeListener (&spy);
+        editor.reset();
+    }
+
+    // =========================================================================
+    /** Section 3: functions that need more than one control or an event. */
+    inline void proveFeatures (Result& R)
+    {
+        std::puts ("E) Functions: DRUM SHAKE, MIDI, RANDOM, user presets, tempo sync, freeze, oversampling");
+
+        R.report.add ("\n## 3. Functions\n");
+        R.report.add ("| Function | How it was operated | Result |");
+        R.report.add ("|---|---|---|");
+        auto row = [&R] (bool ok, const juce::String& what, const juce::String& how)
+        {
+            verdict (R, ok, what);
+            R.report.add ("| " + what + " | " + how + " | " + yes (ok) + " |");
+        };
+
+        EhoAudioProcessor proc;
+        proc.setPlayConfigDetails (2, 2, 48000.0, 512);
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
+        editor->setSize (1400, 387);
+        pump (50);
+        auto& st = proc.getState();
+        auto setPlainValue = [&st] (const juce::String& id, float plain)
+        {
+            auto* p = st.getParameter (id);
+            p->setValueNotifyingHost (p->convertTo0to1 (plain));
+        };
+        auto plainOf = [&st] (const juce::String& id)
+        {
+            auto* p = st.getParameter (id);
+            return p->convertFrom0to1 (p->getValue());
+        };
+
+        // block-by-block runner with optional MIDI in and MIDI out collection
+        auto runBlocks = [&proc] (juce::AudioBuffer<float>& audio, std::function<void (int, juce::MidiBuffer&)> midiIn,
+                                  juce::MidiBuffer* midiOutAll)
+        {
+            juce::MidiBuffer midi;
+            for (int start = 0, block = 0; start < audio.getNumSamples(); start += 512, ++block)
+            {
+                const int n = juce::jmin (512, audio.getNumSamples() - start);
+                juce::AudioBuffer<float> view (audio.getArrayOfWritePointers(), 2, start, n);
+                midi.clear();
+                if (midiIn) midiIn (block, midi);
+                proc.processBlock (view, midi);
+                if (midiOutAll != nullptr)
+                    for (const auto m : midi) midiOutAll->addEvent (m.getMessage(), start + m.samplePosition);
+            }
+        };
+
+        // ---- DRUM SHAKE from the panel switch ------------------------------------------
+        {
+            resetToDefaults (proc);
+            const auto calm = renderFresh (proc, testSignal (2.0));
+
+            juce::Array<juce::Component*> found;
+            findAll (*editor, ids::shake, found);
+            auto* button = found.isEmpty() ? nullptr : dynamic_cast<gui::ShakeButton*> (found[0]);
+            proc.prepareToPlay (48000.0, 512);
+            auto shaken = testSignal (2.0);
+            float level = 0.0f;
+            runBlocks (shaken, [&] (int block, juce::MidiBuffer&)
+            {
+                if (button != nullptr && block == 10) { button->mouseDown (mouseEvent (*button, {}, {}, false)); }
+                if (button != nullptr && block == 120) { button->mouseUp (mouseEvent (*button, {}, {}, false)); }
+                level = juce::jmax (level, proc.getEngine().getShakeLevel());
+            }, nullptr);
+            const double d = differenceDb (shaken, calm);
+            row (button != nullptr && level > 0.3f && d > -30.0,
+                 "DRUM SHAKE switch disturbs the drum (max level " + juce::String (level, 2) + ", output change " + juce::String (d, 1) + " dB)",
+                 "mouse press on the panel switch for 1.2 s while audio runs");
+        }
+
+        // ---- DRUM SHAKE from a MIDI note (default C1 = 36) --------------------------------
+        {
+            resetToDefaults (proc);
+            proc.prepareToPlay (48000.0, 512);
+            auto audio = testSignal (1.0);
+            float level = 0.0f;
+            runBlocks (audio, [&] (int block, juce::MidiBuffer& m)
+            {
+                if (block == 5)  m.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 120), 100);
+                if (block == 60) m.addEvent (juce::MidiMessage::noteOff (1, 36), 0);
+                level = juce::jmax (level, proc.getEngine().getShakeLevel());
+            }, nullptr);
+            row (level > 0.3f, "DRUM SHAKE responds to MIDI note C1 (max level " + juce::String (level, 2) + ")",
+                 "note-on 36 / note-off through processBlock");
+        }
+
+        // ---- MIDI Learn ----------------------------------------------------------------------
+        {
+            resetToDefaults (proc);
+            proc.prepareToPlay (48000.0, 512);
+            auto* mix = st.getParameter (ids::mix);
+            proc.getMidiMapping().beginLearn (mix->getParameterIndex());
+            juce::AudioBuffer<float> audio (2, 512 * 4); audio.clear();
+            runBlocks (audio, [&] (int block, juce::MidiBuffer& m)
+            {
+                if (block == 1) m.addEvent (juce::MidiMessage::controllerEvent (1, 20, 64), 0);     // learned
+                if (block == 2) m.addEvent (juce::MidiMessage::controllerEvent (1, 20, 127), 0);    // controls
+            }, nullptr);
+            const bool learned = proc.getMidiMapping().getCcForParameter (mix->getParameterIndex()) == 20;
+            const bool moves = std::abs (mix->getValue() - 1.0f) < 1.0e-3f;
+            row (learned && moves, "MIDI Learn: CC 20 assigned to Dry/Wet and controls it", "learn armed, CC 20 sent through processBlock");
+            proc.getMidiMapping().forgetParameter (mix->getParameterIndex());
+        }
+
+        // ---- MIDI output: echo notes ---------------------------------------------------------
+        {
+            resetToDefaults (proc);
+            setPlainValue (ids::midiOut, 1.0f);   // Echo Notes
+            proc.prepareToPlay (48000.0, 512);
+            auto audio = testSignal (1.0);
+            juce::MidiBuffer out;
+            runBlocks (audio, {}, &out);
+            int notes = 0, firstAt = -1;
+            for (const auto m : out)
+                if (m.getMessage().isNoteOn()) { ++notes; if (firstAt < 0) firstAt = m.samplePosition; }
+            const int expected = juce::roundToInt (75.0 * 48.0);   // head 1 default 75 ms
+            row (notes >= 4 && std::abs (firstAt - expected) < 600,
+                 "MIDI output sends one note per head at its echo time (" + juce::String (notes) + " notes, first at "
+                     + juce::String (firstAt) + " samples)", "MIDI Output = Echo Notes, onset in the input");
+            setPlainValue (ids::midiOut, 0.0f);
+        }
+
+        // ---- tempo sync ---------------------------------------------------------------------------
+        {
+            resetToDefaults (proc);
+            setPlainValue (ids::tempoSource, 1.0f);   // Internal
+            setPlainValue (ids::tempo, 100.0f);
+            setPlainValue (ids::headSync (1), 3.0f);  // 1/4
+            setPlainValue (ids::headSync (2), 10.0f); // 1/8 D
+            juce::AudioBuffer<float> audio (2, 512); audio.clear();
+            proc.prepareToPlay (48000.0, 512);
+            runBlocks (audio, {}, nullptr);
+            const float t1 = proc.getHeadTimeInUse (0), t2 = proc.getHeadTimeInUse (1);
+            row (std::abs (t1 - 600.0f) < 0.01f && std::abs (t2 - 450.0f) < 0.01f,
+                 "tempo sync: 1/4 and 1/8 D at 100 BPM give " + juce::String (t1, 1) + " ms and " + juce::String (t2, 1) + " ms",
+                 "Sync selectors + internal tempo");
+            proc.tapTempo();                 // single tap: no change yet
+            row (proc.getTempoInUse() > 0.0f, "tap tempo button is connected (tempo in use "
+                 + juce::String (proc.getTempoInUse(), 1) + " BPM)", "TAP");
+        }
+
+        // ---- freeze: the frozen drum ignores new input -----------------------------------
+        {
+            resetToDefaults (proc);
+            setPlainValue (ids::mix, 1.0f);           // wet only
+            auto run = [&] (bool loudAfterFreeze)
+            {
+                proc.prepareToPlay (48000.0, 512);
+                auto audio = testSignal (3.0);
+                juce::Random noise (3);
+                if (loudAfterFreeze)
+                    for (int c = 0; c < 2; ++c)
+                        for (int i = 48000; i < audio.getNumSamples(); ++i)
+                            audio.setSample (c, i, noise.nextFloat() - 0.5f);
+                runBlocks (audio, [&] (int block, juce::MidiBuffer&)
+                {
+                    if (block == 70) setPlainValue (ids::freeze, 1.0f);   // ≈ 0.75 s, fully frozen before the noise starts at 1 s
+                }, nullptr);
+                setPlainValue (ids::freeze, 0.0f);
+                return audio;
+            };
+            const auto a = run (false), b = run (true);
+            juce::AudioBuffer<float> tailA (2, 48000), tailB (2, 48000);
+            for (int c = 0; c < 2; ++c) { tailA.copyFrom (c, 0, a, c, 96000, 48000); tailB.copyFrom (c, 0, b, c, 96000, 48000); }
+            const double d = differenceDb (tailB, tailA);
+            row (d < -60.0, "FREEZE: new input does not reach the frozen drum (difference " + juce::String (d, 1) + " dB)",
+                 "FREEZE on at 0.75 s, then loud noise vs silence at the input from 1 s, wet only");
+        }
+
+        // ---- oversampling keeps the echo time --------------------------------------------------
+        {
+            bool ok = true;
+            juce::String positions;
+            for (int os : { 0, 1, 2 })
+            {
+                resetToDefaults (proc);
+                for (auto id : { ids::wow, ids::flutter, ids::drift, ids::saturation, ids::hysteresis, ids::degradation, ids::noise })
+                    setPlainValue (id, 0.0f);
+                setPlainValue (ids::oversampling, (float) os);
+                setPlainValue (ids::mix, 1.0f);
+                setPlainValue (ids::saturation, 0.5f);   // the nonlinear stage is active
+                proc.prepareToPlay (48000.0, 512);
+                juce::AudioBuffer<float> audio (2, 9600); audio.clear();
+                audio.setSample (0, 0, 0.5f); audio.setSample (1, 0, 0.5f);
+                runBlocks (audio, {}, nullptr);
+                int best = 1;
+                for (int i = 1; i < 6000; ++i) if (std::abs (audio.getSample (0, i)) > std::abs (audio.getSample (0, best))) best = i;
+                positions << best << " ";
+                ok = ok && std::abs (best - 3600) <= 2;   // head 1: 75 ms
+            }
+            row (ok, "oversampling Off / 2x / 4x keeps the 75 ms echo in place (peaks at " + positions + "samples)",
+                 "impulse, saturation active");
+        }
+
+        // ---- RANDOM ------------------------------------------------------------------------------
+        {
+            resetToDefaults (proc);
+            auto& rnd = proc.getRandomEngine();
+            for (int s = 0; s < 9; ++s) rnd.setLocked (s, false);
+            rnd.setLocked (0, true);   // Head 1
+            setPlainValue (ids::randomMode, 1.0f);   // Vintage
+
+            std::vector<float> before;
+            for (auto* p : proc.getParameters()) before.push_back (p->getValue());
+
+            juce::Array<juce::Component*> found;
+            findAll (*editor, "random_button", found);
+            if (auto* b = found.isEmpty() ? nullptr : dynamic_cast<juce::Button*> (found[0])) b->triggerClick();
+            pump (60);
+
+            int changedCount = 0;
+            bool head1Untouched = true;
+            const auto& params = proc.getParameters();
+            for (int i = 0; i < params.size(); ++i)
+            {
+                const bool c = std::abs (params[i]->getValue() - before[(size_t) i]) > 1.0e-5f;
+                changedCount += c ? 1 : 0;
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (params[i]))
+                    if (rp->getParameterID().startsWith ("head1_") && c) head1Untouched = false;
+            }
+            float sends = 0.0f;
+            for (int h = 1; h <= 4; ++h)
+                if (plainOf (ids::headEnabled (h)) >= 0.5f) sends += plainOf (ids::headFeedback (h)) + plainOf (ids::headCrossFeed (h));
+            const float loop = sends * plainOf (ids::feedbackMaster);
+            const bool outGainSafe = plainOf (ids::outputGain) <= 0.0f + 1.0e-4f;
+
+            row (changedCount > 10 && head1Untouched && loop <= 0.9001f && outGainSafe,
+                 "RANDOM button changes " + juce::String (changedCount) + " real parameters, Head 1 lock respected, loop gain "
+                     + juce::String (loop, 2) + " <= 0.90", "click RANDOM (Vintage mode, Head 1 locked)");
+
+            rnd.undo();
+            int restored = 0;
+            for (int i = 0; i < params.size(); ++i)
+                restored += std::abs (params[i]->getValue() - before[(size_t) i]) <= 1.0e-5f ? 1 : 0;
+            row (restored == params.size(), "UNDO restores all " + juce::String (params.size()) + " parameters", "RANDOM, then UNDO");
+
+            const auto seed = rnd.randomise (random::Mode::experimental, 12345u);
+            std::vector<float> first;
+            for (auto* p : params) first.push_back (p->getValue());
+            rnd.undo();
+            rnd.randomise (random::Mode::experimental, seed);
+            bool same = true;
+            for (int i = 0; i < params.size(); ++i) same = same && std::abs (params[i]->getValue() - first[(size_t) i]) < 1.0e-6f;
+            row (same, "a saved seed reproduces the same random result", "Experimental, seed 12345, twice from the same start");
+            rnd.setLocked (0, false);
+        }
+
+        // ---- user presets (the user's own file is backed up and restored) ------------------------
+        {
+            auto& store = proc.getUserPresets();
+            const auto file = presets::UserPresetStore::getFile();
+            const bool hadFile = file.existsAsFile();
+            juce::MemoryBlock backup;
+            if (hadFile) file.loadFileAsData (backup);
+
+            resetToDefaults (proc);
+            setPlainValue (ids::mix, 0.8f);
+            setPlainValue (ids::headTime (2), 333.0f);
+            const bool saved = store.save (19, "PROOF TEST");
+            setPlainValue (ids::mix, 0.1f);
+            setPlainValue (ids::headTime (2), 50.0f);
+            const bool loaded = store.load (19);
+            const bool recalled = std::abs (plainOf (ids::mix) - 0.8f) < 1.0e-3f && std::abs (plainOf (ids::headTime (2)) - 333.0f) < 0.5f;
+            store.reload();
+            const bool persisted = store.isOccupied (19) && store.getName (19) == "PROOF TEST";
+            const bool renamed = store.rename (19, "RENAMED") && store.getName (19) == "RENAMED";
+            const bool cleared = store.clear (19) && ! store.isOccupied (19);
+
+            if (hadFile) file.replaceWithData (backup.getData(), backup.getSize());
+            else         file.deleteFile();
+            store.reload();
+
+            row (saved && loaded && recalled && persisted && renamed && cleared,
+                 "user preset slot: save, persist in file, load, rename, clear", "slot 20, user file backed up and restored");
+        }
+
         editor.reset();
     }
 

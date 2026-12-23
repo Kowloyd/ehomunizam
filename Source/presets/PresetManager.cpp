@@ -4,6 +4,7 @@
 // =============================================================================
 #include "PresetManager.h"
 #include "../params/ParameterIDs.h"
+#include <algorithm>
 
 namespace eho::presets
 {
@@ -51,14 +52,49 @@ namespace eho::presets
         v.emplace_back (ids::outputGain,     p.outputDb);
         v.emplace_back (ids::mix,            p.mixPercent / 100.0f);
         v.emplace_back (ids::width,          p.widthPercent / 100.0f);
+
+        // v1.0 parameters: "id=value;id=value"
+        for (auto& token : juce::StringArray::fromTokens (juce::String (p.extras), ";", ""))
+        {
+            const auto id = token.upToFirstOccurrenceOf ("=", false, false).trim();
+            if (id.isNotEmpty())
+                v.emplace_back (id, token.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
+        }
         return v;
+    }
+
+    bool PresetManager::isSessionSetting (const juce::String& id)
+    {
+        static const juce::StringArray session { ids::oversampling, ids::limiter, ids::tempo, ids::tempoSource,
+                                                 ids::midiOut, ids::shake, ids::randomGo, ids::randomMode,
+                                                 ids::shakeSensitivity };
+        return session.contains (id);
     }
 
     void PresetManager::load (int index)
     {
         if (! juce::isPositiveAndBelow (index, kNumFactoryPresets)) return;
 
-        for (auto& [id, plain] : getPlainValues (index))
+        const auto values = getPlainValues (index);
+
+        // Every sound parameter the preset does not mention returns to its
+        // default, so a preset always sounds the same, whatever was set before.
+        for (auto* raw : state.processor.getParameters())
+        {
+            auto* param = dynamic_cast<juce::RangedAudioParameter*> (raw);
+            if (param == nullptr || isSessionSetting (param->getParameterID()))
+                continue;
+            const auto id = param->getParameterID();
+            const bool mentioned = std::any_of (values.begin(), values.end(), [&id] (const auto& v) { return v.first == id; });
+            if (! mentioned && std::abs (param->getValue() - param->getDefaultValue()) > 1.0e-6f)
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->getDefaultValue());
+                param->endChangeGesture();
+            }
+        }
+
+        for (auto& [id, plain] : values)
         {
             if (auto* param = state.getParameter (id))
             {

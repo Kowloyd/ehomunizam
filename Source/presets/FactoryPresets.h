@@ -22,6 +22,8 @@ namespace eho::presets
         float drumSpeedPercent, feedbackMasterPercent;
         int   mode;                       // 0 = Vintage, 1 = Experimental
         float inputDb, outputDb, mixPercent, widthPercent;
+        /** v1.0 parameters as "id=plainValue;id=plainValue" (choice parameters by index). */
+        const char* extras;
     };
 
     const std::array<FactoryPreset, kNumFactoryPresets>& getFactoryPresets();

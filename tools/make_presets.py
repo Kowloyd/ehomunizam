@@ -12,8 +12,12 @@
 #    speed % (50..200), fb master %, mode 0 = Vintage / 1 = Experimental,
 #    in/out dB, mix %, width %.
 #
-#  Presets only use Phase-1 parameters. Tempo presets are tuned to the BPM in
-#  their name (host sync arrives in Phase 5).
+#  v1.0: every preset also sets the magnetic model, mechanics, loop and
+#  DRUM SHAKE character of its category (CATEGORY_SOUND) plus individual
+#  overrides (OVERRIDES). Tempo presets are synced: each head whose time is a
+#  musical division follows the host tempo; the ms values are the fallback at
+#  the BPM in the preset name. Parameters a preset does not mention are reset
+#  to their defaults when it is loaded.
 # =============================================================================
 import sys, itertools
 
@@ -22,10 +26,21 @@ def q(bpm):            # quarter note in ms
 
 presets = []
 def P(cat, name, t, lv, pan, fb, on=(1, 1, 1, 1), speed=100, fbm=70, mode=0,
-      inn=0.0, out=0.0, mix=35, width=100):
-    presets.append(dict(cat=cat, name=name, t=[round(x, 1) for x in t], lv=list(lv), pan=list(pan),
+      inn=0.0, out=0.0, mix=35, width=100, x=None):
+    presets.append(dict(cat=cat, name=name, t=[round(v, 1) for v in t], lv=list(lv), pan=list(pan),
                         fb=list(fb), on=list(on), speed=speed, fbm=fbm, mode=mode,
-                        inn=inn, out=out, mix=mix, width=width))
+                        inn=inn, out=out, mix=mix, width=width, x=dict(x or {})))
+
+# musical division (in quarter notes) -> index of the Sync choice (see Source/params/TempoSync.h)
+DIVISIONS = {4.0: 1, 2.0: 2, 1.0: 3, 0.5: 4, 0.25: 5, 0.125: 6,
+             6.0: 7, 3.0: 8, 1.5: 9, 0.75: 10, 0.375: 11, 0.1875: 12}
+TRIPLETS  = {8/3: 13, 4/3: 14, 2/3: 15, 1/3: 16, 1/6: 17, 1/12: 18}
+def division_index(beats):
+    for table in (DIVISIONS, TRIPLETS):
+        for b, idx in table.items():
+            if abs(beats - b) < 1e-6:
+                return idx
+    return 0
 
 # -----------------------------------------------------------------------------
 V = "Vintage Magnetic"
@@ -53,7 +68,12 @@ P(V, "Fast Machine",           (120, 240, 360, 480), (62, 50, 40, 32), (-30, 30,
 # -----------------------------------------------------------------------------
 R = "Rhythmic & Tempo"
 def tempo(name, bpm, mult, lv, pan, fb, **kw):
-    P(R, name, [q(bpm) * m for m in mult], lv, pan, fb, **kw)
+    x = kw.pop("x", {})
+    for h, m in enumerate(mult, start=1):
+        idx = division_index(m)
+        if idx:
+            x[f"head{h}_sync"] = idx
+    P(R, name, [q(bpm) * m for m in mult], lv, pan, fb, x=x, **kw)
 
 tempo("Four Head Sequence 120",  120, (0.25, 0.5, 0.75, 1.0),    (60, 55, 50, 45), (-60, 60, -30, 30), (0, 0, 0, 40), fbm=75, mix=35)
 tempo("Dotted Eighth 120",       120, (0.75, 1.5, 2.25, 3.0),    (65, 45, 35, 25), (-40, 40, -20, 20), (40, 0, 0, 0), fbm=70, mix=33, on=(1, 1, 0, 0))
@@ -140,16 +160,95 @@ exp("Drum Collapse",           (25, 50, 75, 100),     (45, 45, 45, 45), (-70, 70
 exp("Broken Rotation",         (55, 140, 255, 410),   (45, 45, 45, 45), (-100, 100, -50, 50), (35, 0, 35, 35), 98, -8.0, mix=50, speed=160)
 exp("Feedback Drone",          (14, 28, 42, 56),      (40, 40, 40, 40), (-50, 50, -25, 25), (40, 40, 0, 0), 100, -10.0, mix=50)
 exp("Metallic Resonator",      (5, 7.5, 10, 12.5),    (40, 40, 40, 40), (-60, 60, -30, 30), (35, 35, 0, 0), 98, -10.0, mix=45)
-exp("Comb Filter Machine",     (3, 6, 9, 12),         (40, 40, 40, 40), (-40, 40, -20, 20), (45, 0, 0, 0), 95, -8.0, mix=45)
+exp("Magnetic Glitch",     (3, 6, 9, 12),         (40, 40, 40, 40), (-40, 40, -20, 20), (45, 0, 0, 0), 95, -8.0, mix=45)
 exp("Tape Monster",            (200, 400, 600, 800),  (50, 45, 40, 35), (-70, 70, -35, 35), (45, 30, 0, 30), 100, -8.0, mix=55, inn=4.0)
 exp("Dub Siren Feedback",      (300, 450, 600, 900),  (50, 45, 40, 35), (-80, 80, -40, 40), (55, 0, 0, 45), 100, -8.0, mix=55)
-exp("Infinite Loop Machine",   (500, 1000, 1500, 2000), (45, 40, 35, 30), (-60, 60, -30, 30), (30, 30, 30, 30), 100, -8.0, mix=50)
+exp("Skipping Drum",   (500, 1000, 1500, 2000), (45, 40, 35, 30), (-60, 60, -30, 30), (30, 30, 30, 30), 100, -8.0, mix=50)
 exp("Slow Drum Meltdown",      (300, 600, 900, 1200), (45, 40, 35, 30), (-50, 50, -25, 25), (0, 55, 0, 55), 100, -8.0, mix=55, speed=52)
 exp("Fast Drum Scream",        (300, 600, 900, 1200), (45, 40, 35, 30), (-50, 50, -25, 25), (0, 55, 0, 55), 100, -9.0, mix=55, speed=200)
-exp("Granular Rattle",         (11, 17, 23, 31),      (45, 45, 45, 45), (-100, 100, -50, 50), (30, 30, 30, 0), 95, -9.0, mix=45, width=180)
+exp("Drum Shake Extreme",         (11, 17, 23, 31),      (45, 45, 45, 45), (-100, 100, -50, 50), (30, 30, 30, 0), 95, -9.0, mix=45, width=180)
 exp("Resonant Pipe",           (2.5, 5, 7.5, 10),     (40, 40, 0, 0),   (-50, 50, 0, 0),    (55, 0, 0, 0), 98, -10.0, mix=40, on=(1, 1, 0, 0))
-exp("Machine Breakdown",       (70, 175, 290, 530),   (45, 45, 45, 45), (-90, 70, -60, 90), (40, 20, 30, 20), 100, -8.0, mix=50, speed=115)
+exp("Mechanical Chaos",       (70, 175, 290, 530),   (45, 45, 45, 45), (-90, 70, -60, 90), (40, 20, 30, 20), 100, -8.0, mix=50, speed=115)
 exp("Oscillator Bank",         (8, 12, 16, 24),       (40, 40, 40, 40), (-80, 80, -40, 40), (30, 30, 30, 30), 100, -11.0, mix=45)
+
+# =============================================================================
+# v1.0 sound of each category + individual overrides
+# =============================================================================
+CATEGORY_SOUND = {
+    V: dict(drive=4, saturation=0.35, hysteresis=0.30, degradation=0.45, noise=0.18,
+            wow=0.14, flutter=0.12, drift=0.12, fb_drive=0.15),
+    R: dict(drive=3, saturation=0.25, hysteresis=0.20, degradation=0.30, noise=0.10,
+            wow=0.06, flutter=0.06, drift=0.08, fb_drive=0.10),
+    S: dict(drive=3, saturation=0.30, hysteresis=0.20, degradation=0.25, noise=0.10,
+            wow=0.05, flutter=0.08, drift=0.05),
+    W: dict(drive=2, saturation=0.20, hysteresis=0.15, degradation=0.30, noise=0.10,
+            wow=0.08, flutter=0.06, drift=0.35),
+    A: dict(drive=2, saturation=0.25, hysteresis=0.25, degradation=0.55, noise=0.15,
+            wow=0.20, flutter=0.08, drift=0.40, fb_drive=0.25),
+    X: dict(drive=6, saturation=0.50, hysteresis=0.45, degradation=0.40, noise=0.20,
+            wow=0.20, flutter=0.20, drift=0.30, fb_drive=0.40,
+            shake_intensity=0.8, shake_speed=0.6, shake_chaos=0.7),
+}
+
+OVERRIDES = {
+    "Aged Machine":        dict(wear=1, noise=0.30, wow=0.25, degradation=0.60),
+    "Old Studio Machine":  dict(wear=1, noise=0.25, mech_noise=0.25),
+    "Dark Magnetic Echo":  dict(degradation=0.70, fb_tone=-0.4),
+    "Golden Drum":         dict(drive=6, saturation=0.45),
+    "Warm Magnetic Drum":  dict(saturation=0.40, hysteresis=0.35),
+    "Slow Machine":        dict(wow=0.25),
+    "Fast Machine":        dict(flutter=0.18),
+    "Organ Echo":          dict(head1_hp=120, head2_hp=120, head3_hp=120, head4_hp=120),
+    "Surf Twang Echo":     dict(saturation=0.45, drive=6),
+    "Smoky Lounge":        dict(head1_lp=6000, head2_lp=5000, head3_lp=4000, head4_lp=3500, degradation=0.55),
+    "Spring Room Echo":    dict(head1_xfb=0.10, head2_xfb=0.10),
+    "Broken Clock 96":     dict(wow=0.30, wear=1),
+    "Industrial Machine 132": dict(mech_noise=0.35, saturation=0.45, drive=8),
+    "Metallic Pulse 150":  dict(head1_lp=8000, head3_hp=400, saturation=0.40),
+    "Rhythmic Collapse 118": dict(fb_drive=0.35),
+    "Dub Siren Steps 75":  dict(fb_tone=-0.3, wow=0.15),
+    "Techno Ping 135":     dict(head2_xfb=0.15),
+    "Ping Pong Drum":      dict(head4_xfb=0.25),
+    "Stereo Swirl":        dict(drift=0.70),
+    "Mid Side Echo":       dict(drift=0.50),
+    "Infinite Atmosphere": dict(wow=0.25),
+    "Slow Rotation":       dict(wow=0.35),
+    "Distant Memories":    dict(wear=1, head1_hp=300, head2_hp=300, head3_hp=300, head4_hp=300,
+                                head1_lp=4000, head2_lp=4000, head3_lp=4000, head4_lp=4000),
+    "Metallic Clouds":     dict(head3_pitch=12.0, head3_mod=1.6),
+    "Dream Sequence":      dict(head4_pitch=12.0, head3_pitch=7.0),
+    "Underwater Hall":     dict(head1_lp=2500, head2_lp=2200, head3_lp=2000, head4_lp=1800, wow=0.30),
+    "Glacier":             dict(head4_pitch=-12.0, degradation=0.70),
+    "Film Score Swell":    dict(head2_pitch=12.0),
+    "Lost Transmission":   dict(wear=2, noise=0.35, head1_hp=500, head4_lp=3000),
+    "Horizon Long Tail":   dict(head2_route=4, head4_route=2),
+    "Cathedral Taps":      dict(head2_xfb=0.15, head4_xfb=0.15),
+    "Magnetic Storm":      dict(wear=2, shake_chaos=0.9),
+    "Runaway Rotation":    dict(head2_pitch=7.0, head3_pitch=-5.0),
+    "Distorted Orbit":     dict(drive=12, saturation=0.80),
+    "Tape Monster":        dict(drive=14, saturation=0.90, hysteresis=0.70, wear=2),
+    "Slow Drum Meltdown":  dict(wow=0.60, wear=2),
+    "Fast Drum Scream":    dict(flutter=0.60),
+    "Unstable Memory":     dict(wow=0.45, flutter=0.35, shake_mode=2, shake_duration=1.5),
+    "Magnetic Glitch":     dict(reverse=1, shake_chaos=0.95, shake_speed=0.85),
+    "Mechanical Chaos":    dict(wear=2, wow=0.50, flutter=0.60, mech_noise=0.60),
+    "Skipping Drum":       dict(shake_mode=2, shake_duration=0.5, shake_chaos=0.95, shake_intensity=1.0,
+                                shake_recovery=0.3, shake_response=0.005),
+    "Drum Shake Extreme":  dict(shake_mode=1, shake_intensity=1.0, shake_chaos=1.0, shake_speed=0.9,
+                                shake_recovery=3.0, shake_response=0.005),
+    "Feedback Drone":      dict(head1_pitch=-12.0),
+    "Oscillator Bank":     dict(head3_pitch=7.0, head4_pitch=12.0),
+    "Chaotic Repetitions": dict(head1_route=3, head3_route=1),
+}
+
+for p in presets:
+    extra = dict(CATEGORY_SOUND[p["cat"]])
+    extra.update(p["x"])
+    extra.update(OVERRIDES.get(p["name"], {}))
+    p["x"] = extra
+
+unknown = set(OVERRIDES) - {p["name"] for p in presets}
+assert not unknown, unknown
 
 # =============================================================================
 # Validation
@@ -158,14 +257,16 @@ assert len(presets) == 100, len(presets)
 names = [p["name"] for p in presets]
 assert len(set(names)) == 100, [n for n in names if names.count(n) > 1]
 
-def key(p): return tuple((k, tuple(v) if isinstance(v, list) else v) for k, v in sorted(p.items()) if k not in ("cat", "name"))
+def key(p): return tuple((k, tuple(v) if isinstance(v, list) else (tuple(sorted(v.items())) if isinstance(v, dict) else v))
+                         for k, v in sorted(p.items()) if k not in ("cat", "name"))
 keys = [key(p) for p in presets]
 dups = [names[i] for i in range(100) for j in range(i) if keys[i] == keys[j]]
 assert not dups, dups
 
 for p in presets:
     for t in p["t"]: assert 1 <= t <= 2000, (p["name"], t)
-    loop = sum(fb * on for fb, on in zip(p["fb"], p["on"])) / 100.0 * p["fbm"] / 100.0
+    xfb = [p["x"].get(f"head{h}_xfb", 0.0) * 100.0 for h in range(1, 5)]
+    loop = sum((fb + x) * on for fb, x, on in zip(p["fb"], xfb, p["on"])) / 100.0 * p["fbm"] / 100.0
     if p["mode"] == 0:
         assert loop <= 0.95 + 1e-9, (p["name"], loop)   # Vintage presets never rely on the ceiling
     assert 50 <= p["speed"] <= 200 and 0 <= p["mix"] <= 100 and 0 <= p["width"] <= 200
@@ -199,7 +300,9 @@ lines.append("        static const std::array<FactoryPreset, kNumFactoryPresets>
 for i, p in enumerate(presets):
     lines.append(f'            {{ "{p["cat"]}", "{p["name"]}",')
     lines.append(f'              {arr(p["t"])}, {arr(p["lv"])}, {arr(p["pan"])}, {arr(p["fb"])}, {iarr(p["on"])},')
-    lines.append(f'              {f(p["speed"])}, {f(p["fbm"])}, {p["mode"]}, {f(p["inn"])}, {f(p["out"])}, {f(p["mix"])}, {f(p["width"])} }}{"," if i < 99 else ""}')
+    lines.append(f'              {f(p["speed"])}, {f(p["fbm"])}, {p["mode"]}, {f(p["inn"])}, {f(p["out"])}, {f(p["mix"])}, {f(p["width"])},')
+    extras = ";".join(f"{k}={v:g}" for k, v in sorted(p["x"].items()))
+    lines.append(f'              "{extras}" }}{"," if i < 99 else ""}')
 lines.append("        }};")
 lines.append("        return presets;")
 lines.append("    }")

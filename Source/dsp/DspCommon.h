@@ -138,4 +138,101 @@ namespace eho::dsp
         while (p < v) p <<= 1;
         return p;
     }
+
+    inline float lerp (float a, float b, float t) noexcept      { return a + t * (b - a); }
+
+    /** 0 below e0, 1 above e1, smooth in between. */
+    inline float smoothStep (float e0, float e1, float x) noexcept
+    {
+        const float t = std::clamp ((x - e0) / (e1 - e0), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    }
+
+    /** Rational sigmoid: slope 1 at 0, asymptote ±1. Cheaper and softer than tanh. */
+    inline float sigmoid (float z) noexcept                     { return z / std::sqrt (1.0f + z * z); }
+
+    // -------------------------------------------------------------------------
+    /** Topology-preserving-transform state-variable filter (Zavalishin / Cytomic).
+        Stable under fast modulation; gives LP, BP and HP at once. */
+    struct SvfTpt
+    {
+        struct Coeffs { float a1 = 1.0f, a2 = 0.0f, a3 = 0.0f, k = 1.4142f; };
+
+        static Coeffs make (float cutoffHz, float q, double sampleRate) noexcept
+        {
+            const float fc = std::clamp (cutoffHz, 5.0f, (float) (0.49 * sampleRate));
+            const float g  = std::tan (kPi * fc / (float) sampleRate);
+            Coeffs c;
+            c.k  = 1.0f / std::max (q, 0.05f);
+            c.a1 = 1.0f / (1.0f + g * (g + c.k));
+            c.a2 = g * c.a1;
+            c.a3 = g * c.a2;
+            return c;
+        }
+
+        float ic1 = 0.0f, ic2 = 0.0f;
+
+        void process (float x, const Coeffs& c, float& lp, float& bp, float& hp) noexcept
+        {
+            const float v3 = x - ic2;
+            const float v1 = c.a1 * ic1 + c.a2 * v3;
+            const float v2 = ic2 + c.a2 * ic1 + c.a3 * v3;
+            ic1 = 2.0f * v1 - ic1;
+            ic2 = 2.0f * v2 - ic2;
+            lp = v2;
+            bp = v1;
+            hp = x - c.k * v1 - v2;
+        }
+
+        float lowPass (float x, const Coeffs& c) noexcept  { float l, b, h; process (x, c, l, b, h); return l; }
+        float highPass (float x, const Coeffs& c) noexcept { float l, b, h; process (x, c, l, b, h); return h; }
+        float bandPass (float x, const Coeffs& c) noexcept { float l, b, h; process (x, c, l, b, h); return b; }
+
+        void reset() noexcept  { ic1 = ic2 = 0.0f; }
+        void flush() noexcept  { ic1 = flushDenormal (ic1); ic2 = flushDenormal (ic2); }
+    };
+
+    // -------------------------------------------------------------------------
+    /** Tiny deterministic random generator (xorshift32), real-time safe. */
+    struct FastRandom
+    {
+        uint32_t state = 0x9e3779b9u;
+
+        void seed (uint32_t s) noexcept       { state = s != 0 ? s : 0x9e3779b9u; }
+
+        uint32_t nextInt() noexcept
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            return state;
+        }
+
+        /** Uniform in [0, 1). */
+        float next01() noexcept               { return (float) (nextInt() >> 8) * (1.0f / 16777216.0f); }
+        /** Uniform in [-1, 1). */
+        float nextBipolar() noexcept          { return next01() * 2.0f - 1.0f; }
+    };
+
+    /** Band-limited random modulation: a new random target at `rateHz`,
+        joined by raised-cosine interpolation (smooth, no steps). Output −1…1. */
+    struct SmoothNoise
+    {
+        float phase = 1.0f, from = 0.0f, to = 0.0f;
+
+        float next (float rateHz, float sampleRate, FastRandom& rng) noexcept
+        {
+            phase += rateHz / sampleRate;
+            if (phase >= 1.0f)
+            {
+                phase -= std::floor (phase);
+                from = to;
+                to = rng.nextBipolar();
+            }
+            const float w = 0.5f - 0.5f * std::cos (kPi * phase);
+            return from + w * (to - from);
+        }
+
+        void reset() noexcept { phase = 1.0f; from = to = 0.0f; }
+    };
 }
