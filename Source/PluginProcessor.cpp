@@ -325,6 +325,18 @@ void EhoAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     }
 
     state.replaceState (tree);
+
+    // replaceState() skips a parameter whose plain value is already equal, so a
+    // switch or selector the host left at an in-between normalised value (e.g.
+    // 0.89 for "on") would keep reporting that value. Snap every parameter to
+    // the exact normalised value of its plain value.
+    for (auto* raw : getParameters())
+        if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (raw))
+        {
+            const float exact = p->convertTo0to1 (p->convertFrom0to1 (p->getValue()));
+            if (std::abs (exact - p->getValue()) > 1.0e-6f)
+                p->setValueNotifyingHost (exact);
+        }
     presetManager.setCurrentIndexWithoutLoading ((int) tree.getProperty (kPresetIndexKey, -1));
 }
 
