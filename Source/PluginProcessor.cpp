@@ -25,6 +25,10 @@ EhoAudioProcessor::EhoAudioProcessor()
       state (*this, nullptr, kStateType, eho::createParameterLayout()),
       snapshot (state)
 {
+    // A new instance starts on factory preset 1 (Classic Echorec), so the
+    // program the host shows and the sound always agree.
+    presetManager.load (0);
+
     // Keep the host's program display (VST3 program list / AU factory presets)
     // in step with presets chosen in the editor or restored from a session.
     presetManager.onCurrentPresetChanged = [this]

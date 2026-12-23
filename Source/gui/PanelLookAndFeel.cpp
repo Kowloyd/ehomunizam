@@ -280,8 +280,18 @@ namespace eho::gui
     void PanelLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     {
         g.setColour (b.getToggleState() ? colours::meterInk : colours::engraving);
-        g.setFont (font ((float) b.getHeight() * 0.46f, true));
-        g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred, false);
+        // shrink the caption until it fits the cap with a small margin
+        const auto text = b.getButtonText();
+        const float available = (float) b.getWidth() * 0.84f;
+        float size = (float) b.getHeight() * 0.46f;
+        auto f = font (size, true);
+        while (size > 7.0f && juce::GlyphArrangement::getStringWidth (f, text) > available)
+        {
+            size -= 0.5f;
+            f = font (size, true);
+        }
+        g.setFont (f);
+        g.drawText (text, b.getLocalBounds(), juce::Justification::centred, false);
     }
 
     juce::Font PanelLookAndFeel::getLabelFont (juce::Label& l)

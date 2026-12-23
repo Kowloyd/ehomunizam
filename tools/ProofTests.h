@@ -639,7 +639,16 @@ namespace proof
             const auto a = run (false), b = run (true);
             juce::AudioBuffer<float> tailA (2, 48000), tailB (2, 48000);
             for (int c = 0; c < 2; ++c) { tailA.copyFrom (c, 0, a, c, 96000, 48000); tailB.copyFrom (c, 0, b, c, 96000, 48000); }
-            const double d = differenceDb (tailB, tailA);
+            // energy of what the noise added, relative to the energy of the noise itself
+            double e = 0.0, r = 0.0;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 48000; ++i)
+                {
+                    const double dd = (double) tailB.getSample (c, i) - tailA.getSample (c, i);
+                    e += dd * dd;
+                    r += 1.0 / 12.0;                         // variance of uniform noise in [-0.5, 0.5]
+                }
+            const double d = 10.0 * std::log10 ((e + 1e-30) / r);
             row (d < -60.0, "FREEZE: new input does not reach the frozen drum (difference " + juce::String (d, 1) + " dB)",
                  "FREEZE on at 0.75 s, then loud noise vs silence at the input from 1 s, wet only");
         }

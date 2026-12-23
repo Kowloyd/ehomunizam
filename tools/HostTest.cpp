@@ -188,7 +188,12 @@ namespace
                     const float expected = reference.getState().getParameter (id)->convertTo0to1 (plain);
                     auto* hosted = findParam (*plugin, id);
                     if (hosted == nullptr || std::abs (hosted->getValue() - expected) > 1.0e-4f)
-                        ++mismatches;
+                    {
+                        if (++mismatches <= 12)
+                            std::printf ("     preset %d '%s': %s expected %.5f, host has %.5f\n", i + 1,
+                                         plugin->getProgramName (i).toRawUTF8(), id.toRawUTF8(), expected,
+                                         hosted != nullptr ? hosted->getValue() : -1.0f);
+                    }
                 }
             }
             check (mismatches == 0, "all 100 presets selected through the VST3 program list set their parameters exactly ("
@@ -200,7 +205,8 @@ namespace
         for (auto* p : plugin->getParameters())          // start from defaults (the program test changed everything)
             if (isOurs (p)) p->setValueNotifyingHost (p->getDefaultValue());
         // bare drum for an exact timing measurement: no modulation, no coloration
-        for (auto id : { "wow", "flutter", "drift", "saturation", "hysteresis", "degradation", "noise", "mech_noise" })
+        for (auto id : { "wow", "flutter", "drift", "saturation", "hysteresis", "degradation", "noise", "mech_noise",
+                         "drive", "oversampling", "wear" })
             if (auto* p = findParam (*plugin, id)) p->setValueNotifyingHost (0.0f);
         setPlain (*plugin, "mix", 100.0f);
         setPlain (*plugin, "fb_master", 0.0f);

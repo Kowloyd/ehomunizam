@@ -33,7 +33,7 @@ namespace eho::gui
             { 2, { 430.0f, 54.0f, 438.0f, 252.0f },  "MECHANICS",             "EHM-K1  0302" },
             { 2, { 876.0f, 54.0f, 480.0f, 252.0f },  "QUALITY & PROTECTION",  "EHM-Q1  0303" },
             { 3, { 44.0f, 54.0f, 656.0f, 252.0f },   "DRUM SHAKE",            "EHM-S1  0401" },
-            { 3, { 708.0f, 54.0f, 322.0f, 252.0f },  "RANDOM  ·  LOCKS",      "EHM-R1  0402" },
+            { 3, { 708.0f, 54.0f, 322.0f, 252.0f },  "RANDOM  -  LOCKS",      "EHM-R1  0402" },
             { 3, { 1038.0f, 54.0f, 318.0f, 252.0f }, "MIDI",                  "EHM-X1  0403" },
         };
 
@@ -365,7 +365,7 @@ namespace eho::gui
         addKnob (2, ids::hysteresis,  "Hysteresis",  KnobScale::zeroToTen, R (292.0f, 74.0f, 118.0f, 112.0f));
         addKnob (2, ids::degradation, "Degradation", KnobScale::zeroToTen, R (56.0f, 188.0f, 118.0f, 112.0f));
         addKnob (2, ids::noise,       "Noise",       KnobScale::zeroToTen, R (174.0f, 188.0f, 118.0f, 112.0f));
-        addCombo (2, ids::wear, R (300.0f, 236.0f, 110.0f, 22.0f))->setTooltip ("NEW stable · AGED moderate wear · WORN pronounced wear, noise and dropouts");
+        addCombo (2, ids::wear, R (300.0f, 236.0f, 110.0f, 22.0f))->setTooltip ("NEW stable, AGED moderate wear, WORN pronounced wear, noise and dropouts");
 
         addKnob (2, ids::wow,       "Wow",        KnobScale::zeroToTen, R (442.0f, 84.0f, 104.0f, 150.0f));
         addKnob (2, ids::flutter,   "Flutter",    KnobScale::zeroToTen, R (548.0f, 84.0f, 104.0f, 150.0f));
@@ -393,7 +393,7 @@ namespace eho::gui
         addKnob (3, ids::shakeRecovery,  "Recovery",  KnobScale::none,      R (160.0f, 188.0f, 104.0f, 112.0f));
         addKnob (3, ids::shakeResponse,  "Response",  KnobScale::none,      R (264.0f, 188.0f, 104.0f, 112.0f));
         addCombo (3, ids::shakeMode, R (390.0f, 94.0f, 140.0f, 22.0f))
-            ->setTooltip ("Momentary: while held · Toggle: press on / press off · One-Shot: DURATION");
+            ->setTooltip ("Momentary: while held, Toggle: press on / press off, One-Shot: DURATION");
         addJewel (3, ids::shakeRetrigger, "RETRIGGER", R (390.0f, 128.0f, 140.0f, 20.0f))
             ->setTooltip ("A new trigger restarts a running disturbance");
         addKnob (3, ids::shakeSensitivity, "MIDI Sens.", KnobScale::zeroToTen, R (560.0f, 74.0f, 124.0f, 124.0f));
@@ -420,7 +420,7 @@ namespace eho::gui
             ->setTooltip ("Next MIDI note or CC received becomes the RANDOM trigger");
 
         addCombo (3, ids::midiOut, R (1150.0f, 80.0f, 192.0f, 22.0f))
-            ->setTooltip ("Echo Notes: one note per head at its delay · Shake Notes · MIDI Clock (24 ppq)");
+            ->setTooltip ("Echo Notes: one note per head at its delay, Shake Notes, MIDI Clock (24 ppq)");
         addLabel (3, "MIDI IN: right-click any knob for MIDI Learn / Forget. DRUM SHAKE and RANDOM have their own "
                      "triggers (left). MIDI clock is used when the tempo source is MIDI Clock.\n\n"
                      "MIDI OUT needs a host that routes MIDI from audio effects (e.g. Reaper, Bitwig, Cubase).",

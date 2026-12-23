@@ -1,0 +1,72 @@
+name: Windows build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Visual Studio, x64)
+        shell: pwsh
+        run: cmake -S . -B build/ci -G "Visual Studio 17 2022" -A x64 -DEHO_BUILD_TESTS=ON -DEHO_BUILD_HOST_TEST=ON
+
+      - name: Build Release (VST3, Standalone, tests)
+        shell: pwsh
+        run: cmake --build build/ci --config Release --parallel
+
+      - name: Engine tests
+        shell: pwsh
+        run: build/ci/Release/EhoEngineTests.exe
+
+      - name: Host tests (loads the VST3 like a DAW)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-output | Out-Null
+          build/ci/EhoHostTest_artefacts/Release/EhoHostTest.exe build/ci/Ehomunizam_artefacts/Release/VST3/EHOMUNIZAM.vst3 test-output
+
+      - name: pluginval (strictness 10)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          $p = Start-Process -FilePath pluginval/pluginval.exe -ArgumentList "--strictness-level 10 --validate-in-process --skip-gui-tests --output-dir test-output --validate build/ci/Ehomunizam_artefacts/Release/VST3/EHOMUNIZAM.vst3" -NoNewWindow -Wait -PassThru
+          Get-ChildItem test-output -Filter *.txt | ForEach-Object { Get-Content $_.FullName | Select-Object -Last 40 }
+          "pluginval exit code: $($p.ExitCode)" | Tee-Object -FilePath test-output/pluginval_result.txt
+          exit $p.ExitCode
+
+      - name: Package
+        if: always()
+        shell: pwsh
+        run: |
+          $out = "EHOMUNIZAM-v1.0.0-Windows-x64"
+          New-Item -ItemType Directory -Force "$out/VST3", "$out/Standalone", "$out/Verification" | Out-Null
+          Copy-Item -Recurse build/ci/Ehomunizam_artefacts/Release/VST3/EHOMUNIZAM.vst3 "$out/VST3/"
+          Copy-Item build/ci/Ehomunizam_artefacts/Release/Standalone/EHOMUNIZAM.exe "$out/Standalone/"
+          if (Test-Path test-output) { Copy-Item -Recurse test-output/* "$out/Verification/" }
+          Copy-Item README.md, CHANGELOG.md "$out/"
+          Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EHOMUNIZAM-v1.0.0-Windows-x64
+          path: EHOMUNIZAM-v1.0.0-Windows-x64.zip
+
+      - name: Publish rolling release (build + test results)
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete windows-build --yes --cleanup-tag 2>$null
+          gh release create windows-build EHOMUNIZAM-v1.0.0-Windows-x64.zip --title "EHOMUNIZAM v1.0.0 - Windows x64 (latest build)" --notes "Built and tested by GitHub Actions from commit ${{ github.sha }}. Job status: ${{ job.status }}. Test reports are in the Verification folder." --prerelease --target ${{ github.sha }}
